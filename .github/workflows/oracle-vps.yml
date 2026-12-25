@@ -1,0 +1,76 @@
+name: Oracle Free VPS Automation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oracle-vps
+  cancel-in-progress: false
+
+jobs:
+  create-vps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install oci
+
+      - name: Configure Oracle credentials
+        env:
+          OCI_CONFIG: ${{ secrets.OCI_CONFIG }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.oci
+          chmod 700 ~/.oci
+
+          printf '%s\n' "$OCI_CONFIG" > ~/.oci/config
+          printf '%s\n' "$OCI_PRIVATE_KEY" > ~/.oci/oci_api_key.pem
+
+          chmod 600 ~/.oci/config
+          chmod 600 ~/.oci/oci_api_key.pem
+
+          python - <<'PY'
+          import configparser
+          from pathlib import Path
+
+          path = Path.home() / ".oci" / "config"
+          config = configparser.ConfigParser(interpolation=None)
+          config.read(path)
+          config["DEFAULT"]["key_file"] = str(
+              Path.home() / ".oci" / "oci_api_key.pem"
+          )
+          config["DEFAULT"]["region"] = "ap-hyderabad-1"
+          with path.open("w") as f:
+              config.write(f)
+          PY
+
+      - name: Run Oracle VPS Automation
+        env:
+          SSH_PUBLIC_KEY: ${{ secrets.OCI_SSH_PUBLIC_KEY }}
+        run: |
+          test -n "$SSH_PUBLIC_KEY" || exit 1
+
+          python -u oci_free_vps.py \
+            --ocpus 2 \
+            --memory 12 \
+            --boot-size 50 \
+            --interval 120 \
+            --jitter 0 \
+            --ssh-key "$SSH_PUBLIC_KEY" \
+            --max-attempts 170
+
+      - name: Cleanup credentials
+        if: always()
+        run: rm -rf ~/.oci
